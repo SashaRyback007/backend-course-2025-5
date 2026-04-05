@@ -2,7 +2,7 @@ const { program } = require('commander');
 const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-
+const superagent = require('superagent');
 
 program
   .requiredOption('-h, --host <host>', 'адреса сервера')
@@ -12,30 +12,26 @@ program
 program.parse();
 const options = program.opts();
 
-
 async function ensureCacheDir() {
   try {
     await fs.access(options.cache);
   } catch (error) {
-
     await fs.mkdir(options.cache, { recursive: true });
     console.log(`Директорію кешу створено за шляхом: ${options.cache}`);
   }
 }
 
-
 const server = http.createServer(async (req, res) => {
-  // Витягуємо HTTP код з URL (наприклад, "/200" -> "200")
   const statusCode = req.url.slice(1);
   const filePath = path.join(options.cache, `${statusCode}.jpg`);
 
-  // Валідація: якщо в URL не число, повертаємо 400 Bad Request
   if (!/^\d+$/.test(statusCode)) {
     res.writeHead(400, { 'Content-Type': 'text/plain' });
     return res.end('Invalid status code format');
   }
 
   try {
+    // ОСЬ ТУТ БУЛА ПОМИЛКА — ДОДАНО switch
     switch (req.method) {
       case 'GET':
         try {
@@ -43,15 +39,25 @@ const server = http.createServer(async (req, res) => {
           res.writeHead(200, { 'Content-Type': 'image/jpeg' });
           res.end(data);
         } catch (err) {
-          // Якщо файлу немає, повертаємо 404
-          res.writeHead(404, { 'Content-Type': 'text/plain' });
-          res.end('Not Found in cache');
+          // ЧАСТИНА 3: Якщо в кеші немає, йдемо на http.cat
+          try {
+            console.log(`Кеш порожній. Запитую картинку з http.cat для коду: ${statusCode}`);
+            const response = await superagent.get(`https://http.cat/${statusCode}`);
+            const imageBuffer = response.body;
+
+            await fs.writeFile(filePath, imageBuffer);
+
+            res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+            res.end(imageBuffer);
+          } catch (fetchErr) {
+            res.writeHead(404, { 'Content-Type': 'text/plain' });
+            res.end('Not Found');
+          }
         }
         break;
 
       case 'PUT':
         let body = [];
-        // Отримуємо дані картинки частинами (chunks)
         req.on('data', (chunk) => body.push(chunk));
         req.on('end', async () => {
           try {
@@ -78,7 +84,6 @@ const server = http.createServer(async (req, res) => {
         break;
 
       default:
-        // Якщо метод не GET, PUT або DELETE
         res.writeHead(405, { 'Content-Type': 'text/plain' });
         res.end('Method Not Allowed');
     }
@@ -90,10 +95,7 @@ const server = http.createServer(async (req, res) => {
 
 async function start() {
   try {
-   
     await ensureCacheDir();
-
-  
     server.listen(options.port, options.host, () => {
       console.log(`Сервер працює за адресою http://${options.host}:${options.port}`);
       console.log(`Папка кешу: ${path.resolve(options.cache)}`);
